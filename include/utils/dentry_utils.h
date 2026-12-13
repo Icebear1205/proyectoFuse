@@ -5,10 +5,10 @@
 
 // Points *dent to dentry number idx of inode dir
 // If dir is not a directory or dentry number idx has not been assigned, *dent points to NULL
-void get_dentry_by_idx(myfs_context* context, inode *dir, int idx, dentry **dent);
+void obtener_dentry(myfs_context* contexto, inode *inodo, int indice, dentry **dent);
 
 // Points *dent to first empty dentry for inode dir
 // If dir is not a directory or there are no empty dentries for the directory, *dent points to NULL
-void get_free_dentry(myfs_context *context, inode *dir, dentry **dent);
+void obtener_dentry_libre(myfs_context *contexto, inode *inodo, dentry **dent);
 
 #endif
