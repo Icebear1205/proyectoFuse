@@ -49,4 +49,18 @@ uint32_t create_new_file(myfs_context *context, const char *path, mode_t mode, u
 // If directory cannot be created *inod points to NULL
 void create_new_directory(myfs_context *context, const char *path, mode_t mode, uid_t uid, gid_t gid, inode **inod);
 
+// Añade en el padre de path una dentry con el ultimo componente apuntando a inode_idx
+// No toca link_count. Devuelve 0 o -ENOENT / -ENOTDIR / -ENAMETOOLONG / -EEXIST / -ENOSPC
+int add_dentry(myfs_context *context, const char *path, uint32_t inode_idx);
+
+// Quita del padre la dentry del ultimo componente de path (pone inode_idx = 0)
+// No toca el inodo ni su link_count. Devuelve 0 o -ENOENT
+int remove_dentry(myfs_context *context, const char *path);
+
+// Libera los bloques de datos del inodo inode_idx y despues el propio inodo
+void free_inode(myfs_context *context, uint32_t inode_idx);
+
+// Cambia el tamaño del fichero (libera o reserva bloques). Devuelve 0, -EFBIG o -ENOSPC
+int truncate_file(myfs_context *context, inode *inod, off_t size);
+
 #endif
