@@ -10,6 +10,6 @@ typedef struct {
     char name[MAX_DENTRY_NAME_LENGTH];     // Dentry name
 } dentry;
 
-void debug_print_dentry(dentry *dent);
+
 
 #endif

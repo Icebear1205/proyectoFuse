@@ -27,7 +27,7 @@ int myfs_context_init(myfs_context *context, const char *backing_file);
 
 // Get inode by its file path
 // If found returns inode index and *inod points to inode, else, return 0 and *inod points to NULL
-uint32_t get_inode_by_path(myfs_context *context, const char *path, inode **inod);
+uint32_t obtener_inodo_path(myfs_context *contexto, const char *entrada, inode **inodo);
 
 // Get dentry number idx associated to inode inod
 // If inod is not directory or there is no dentry number idx, *dent points to NULL
@@ -35,7 +35,7 @@ void get_dentry(myfs_context *context, inode *inod, int idx, dentry **dent);
 
 // Read contents from file associated to inode *inod into buffer buf
 // If successful returns 0, otherwise return error number
-uint32_t read_file(myfs_context *context, inode *inod, size_t size, off_t offset, char *buf);
+uint32_t read_file(myfs_context *context, inode *inod, size_t size, off_t offset, char *buf)
 
 // Write contents from buffer buf into file associated to inode *inod
 // If successful return 0, otherwise return error number

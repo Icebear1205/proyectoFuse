@@ -23,6 +23,6 @@ typedef struct {
     uint32_t direct_pointer[DIRECT_POINTERS];    // Direct data pointers
 } inode;
 
-void debug_print_inode(inode *inod);
+
 
 #endif

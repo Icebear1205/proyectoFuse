@@ -14,6 +14,8 @@ int myfs_rm(const char *path);
 int myfs_mkdir(const char *path, mode_t mode);
 int myfs_rmdir(const char *path);
 int myfs_rename(const char *oldpath , const char *newpath);
+
+//opcional
 int myfs_chmod(const char *path, mode_t mode);
 int myfs_chown(const char *path, uid_t uid, gid_t gid);
 int myfs_truncate(const char *path, off_t offset);
