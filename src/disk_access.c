@@ -1,9 +1,20 @@
 
 #include "../include/disk_access.h"
-#include "../../include/utils/inode_utils.h"
+#include "../include/utils/inode_utils.h"
+#include "../include/utils/bitmap_utils.h"
+#include "../include/utils/datablock_utils.h"
+#include "../include/utils/dentry_utils.h"
+#include "../include/utils/path_utils.h"
+
 #include <stddef.h>
-#include <sys/stat.h>
+#include <stdint.h>
+#include <limits.h>
+#include <time.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/mman.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <errno.h>
 
 uint32_t obtener_inodo_path(myfs_context *contexto, const char *entrada, inode **inodo){
@@ -54,8 +65,588 @@ uint32_t obtener_inodo_path(myfs_context *contexto, const char *entrada, inode *
 }
 
 
-uint32_t read_file(myfs_context *contexto, inode *inodo, size_t size, off_t offset, char *buf){
-    if (!S_ISREG(inodo->inode_mode)) return -ENOENT;
+uint32_t leer_fichero(myfs_context *contexto, inode *inodo, size_t size, off_t offset, char *buf){
+    if (!S_ISREG(inodo->inode_mode)) return 0;
 
-    if (offset < 0) return 0;
+    if (offset < 0 || offset >= inodo->file_size) return 0;
+
+    if (size > inodo->file_size - offset){
+        size = inodo->file_size - offset;
+    }
+
+    uint32_t bytes_leidos = 0;
+    uint32_t tam_bloque = contexto->sb->datablock_size;
+
+    while(bytes_leidos < size){
+        uint32_t bloque = offset / tam_bloque;
+        uint32_t desplazamiento = offset % tam_bloque;
+
+        if (bloque >= inodo->allocated_blocks || bloque >= DIRECT_POINTERS) break;
+        
+
+        uint8_t *datablock = NULL;
+
+        obtener_datablock(contexto,inodo->direct_pointer[bloque],&datablock);
+
+        if (datablock == NULL) break;
+
+        uint32_t bytes_copia = tam_bloque - desplazamiento;
+
+        if (bytes_copia > size - bytes_leidos){
+            bytes_copia = size - bytes_leidos;
+        }
+
+        memcpy(buf + bytes_leidos, datablock + desplazamiento, bytes_copia);
+
+        
+        bytes_leidos += bytes_copia;
+        offset += bytes_copia;
+        
+    }
+
+    return bytes_leidos;
+}
+
+uint32_t escribir_fichero(myfs_context *contexto, inode *inodo, size_t size, off_t offset, char *buf){
+    if (!S_ISREG(inodo->inode_mode)) return 0;
+    if (offset < 0 || size == 0) return 0;
+
+    uint32_t tam_bloque = contexto->sb->datablock_size;
+    uint32_t tam_maximo = DIRECT_POINTERS * tam_bloque;
+
+    if (offset >= tam_maximo) return 0;
+
+    if (size > tam_maximo - offset){
+        size = tam_maximo - offset;
+    }
+
+    uint32_t bytes_escritos = 0;
+
+    while(bytes_escritos < size){
+        uint32_t bloque = offset / tam_bloque;
+        uint32_t desplazamiento = offset % tam_bloque;
+
+        uint8_t *datablock = NULL;
+
+        while (bloque >= inodo->allocated_blocks){
+            obtener_datablock_libre(contexto,inodo,&datablock);
+
+            if (datablock == NULL) return bytes_escritos;
+
+            memset(datablock,0,tam_bloque);
+        }
+
+        if (datablock == NULL) obtener_datablock(contexto,inodo->direct_pointer[bloque],&datablock);
+        if (datablock == NULL) break;
+
+        uint32_t bytes_copia = tam_bloque - desplazamiento;
+
+        if (bytes_copia > size - bytes_escritos){
+            bytes_copia = size - bytes_escritos;
+        }
+        
+        memcpy(datablock + desplazamiento,buf + bytes_escritos,bytes_copia);
+        bytes_escritos += bytes_copia;
+        offset += bytes_copia;
+
+        if (offset > inodo->file_size){
+            inodo->file_size = offset;
+        }
+    }
+    return bytes_escritos;
+}
+
+uint32_t crear_fichero(myfs_context *contexto, const char *entrada, mode_t mode, uid_t uid, gid_t gid, inode **inodo){
+
+    *inodo = NULL;
+
+    char nombre[MAX_DENTRY_NAME_LENGTH];
+
+    if (nombre_de_fichero(nombre,sizeof(nombre),entrada) != 0) return 0;
+
+    if (nombre[0] == '\0') return 0;
+
+    
+    if (strlen(entrada) >= PATH_MAX) return 0;
+
+    char ruta_padre[PATH_MAX];
+
+    strcpy(ruta_padre,entrada);
+    eliminar_nombre_fichero(ruta_padre);
+
+    
+    inode *padre = NULL;
+
+    if (obtener_inodo_path(contexto,ruta_padre,&padre) == 0) return 0;
+
+    if (!S_ISDIR(padre->inode_mode)) return 0;
+
+   
+    uint32_t indice = obtener_inodo_libre(contexto,inodo);
+
+    if (indice == 0) return 0;
+
+    
+    dentry *dent = NULL;
+
+    obtener_dentry_libre(contexto,padre,&dent);
+
+    if (dent == NULL){
+        marcar_inodo_libre(contexto,indice);
+        *inodo = NULL;
+        return 0;
+    }
+
+    
+    memset(*inodo,0,sizeof(inode));
+
+    (*inodo)->inode_mode = mode;
+    (*inodo)->inode_uid = uid;
+    (*inodo)->inode_gid = gid;
+    (*inodo)->inode_link_count = 1;
+
+    
+    struct timespec ahora = {0};
+
+    clock_gettime(CLOCK_REALTIME,&ahora);
+
+    (*inodo)->inode_atime = ahora;
+    (*inodo)->inode_mtime = ahora;
+    (*inodo)->inode_ctime = ahora;
+
+    
+    strcpy(dent->name,nombre);
+    dent->inode_idx = indice;
+
+    return indice;
+}
+
+void crear_directorio(myfs_context *contexto, const char *entrada, mode_t mode, uid_t uid, gid_t gid, inode **inodo){
+
+    *inodo = NULL;
+
+    
+    if (entrada == NULL || entrada[0] != '/') return;
+    if (strlen(entrada) >= PATH_MAX) return;
+
+    
+    char nombre[MAX_DENTRY_NAME_LENGTH];
+
+    if (nombre_de_fichero(nombre,sizeof(nombre),entrada) != 0) return;
+
+    if (nombre[0] == '\0') return;
+    if (strcmp(nombre,".") == 0 || strcmp(nombre,"..") == 0) return;
+
+  
+    char ruta_padre[PATH_MAX];
+
+    strcpy(ruta_padre,entrada);
+    eliminar_nombre_fichero(ruta_padre);
+
+
+    inode *padre = NULL;
+
+    uint32_t indice_padre = obtener_inodo_path(contexto,ruta_padre,&padre);
+
+    if (indice_padre == 0) return;
+    if (!S_ISDIR(padre->inode_mode)) return;
+
+
+    uint32_t indice = obtener_inodo_libre(contexto,inodo);
+
+    if (indice == 0) return;
+
+    
+    memset(*inodo,0,sizeof(inode));
+
+    (*inodo)->inode_mode = mode;
+    (*inodo)->inode_uid = uid;
+    (*inodo)->inode_gid = gid;
+    (*inodo)->inode_link_count = 2;
+
+   
+    uint8_t *datablock = NULL;
+
+    obtener_datablock_libre(contexto,*inodo,&datablock);
+
+    if (datablock == NULL){
+        memset(*inodo,0,sizeof(inode));
+        marcar_inodo_libre(contexto,indice);
+        *inodo = NULL;
+        return;
+    }
+
+   
+    memset(datablock,0,contexto->sb->datablock_size);
+
+   
+    dentry *dent = NULL;
+
+    obtener_dentry_libre(contexto,padre,&dent);
+
+    if (dent == NULL){
+        marcar_datablock_libre(contexto,(*inodo)->direct_pointer[0]);
+        memset(*inodo,0,sizeof(inode));
+        marcar_inodo_libre(contexto,indice);
+        *inodo = NULL;
+        return;
+    }
+
+  
+    dentry *entradas = (dentry *)datablock;
+
+    strcpy(entradas[0].name,".");
+    entradas[0].inode_idx = indice;
+
+    strcpy(entradas[1].name,"..");
+    entradas[1].inode_idx = indice_padre;
+
+  
+    struct timespec ahora = {0};
+
+    clock_gettime(CLOCK_REALTIME,&ahora);
+
+    (*inodo)->inode_atime = ahora;
+    (*inodo)->inode_mtime = ahora;
+    (*inodo)->inode_ctime = ahora;
+
+   
+    strcpy(dent->name,nombre);
+    dent->inode_idx = indice;
+
+    return;
+}
+
+int myfs_context_init(myfs_context *contexto, const char *backing_file){
+
+  
+    memset(contexto,0,sizeof(myfs_context));
+    contexto->backing_file_fd = -1;
+
+   
+    contexto->backing_file_fd = open(backing_file,O_RDWR);
+
+    if (contexto->backing_file_fd == -1) return -1;
+
+    struct stat informacion;
+
+    if (fstat(contexto->backing_file_fd,&informacion) == -1){
+        close(contexto->backing_file_fd);
+        contexto->backing_file_fd = -1;
+        return -1;
+    }
+
+
+    if (informacion.st_size < (off_t)sizeof(superblock) ||
+        (uintmax_t)informacion.st_size > SIZE_MAX){
+        close(contexto->backing_file_fd);
+        contexto->backing_file_fd = -1;
+        return -1;
+    }
+
+    size_t tam_imagen = informacion.st_size;
+
+
+    void *memoria = mmap(
+        NULL,
+        tam_imagen,
+        PROT_READ | PROT_WRITE,
+        MAP_SHARED,
+        contexto->backing_file_fd,
+        0
+    );
+
+    if (memoria == MAP_FAILED){
+        close(contexto->backing_file_fd);
+        contexto->backing_file_fd = -1;
+        return -1;
+    }
+
+
+    uint8_t *base = memoria;
+
+
+    contexto->sb = (superblock *)base;
+
+    
+    contexto->inode_bitmap_size =
+        contexto->sb->inode_count / 8 +
+        (contexto->sb->inode_count % 8 != 0);
+
+    contexto->datablock_bitmap_size =
+        contexto->sb->datablock_count / 8 +
+        (contexto->sb->datablock_count % 8 != 0);
+
+  
+    contexto->inode_bitmap =
+        base + contexto->sb->inode_bitmap_start;
+
+    contexto->datablock_bitmap =
+        base + contexto->sb->datablock_bitmap_start;
+
+   
+    contexto->inode_table =
+        (inode *)(base + contexto->sb->inode_table);
+
+    contexto->datablock_table =
+        base + contexto->sb->datablock_table;
+
+
+    contexto->dentries_per_datablock =
+        contexto->sb->datablock_size / sizeof(dentry);
+
+    return 0;
+}
+
+int add_dentry(myfs_context *context, const char *path, uint32_t inode_idx){
+
+
+    if (path == NULL || path[0] != '/') return -ENOENT;
+    if (strlen(path) >= PATH_MAX) return -ENAMETOOLONG;
+
+
+    char nombre[MAX_DENTRY_NAME_LENGTH];
+
+    if (nombre_de_fichero(nombre,sizeof(nombre),path) != 0)
+        return -ENAMETOOLONG;
+
+    if (nombre[0] == '\0') return -EEXIST;
+    if (strcmp(nombre,".") == 0 || strcmp(nombre,"..") == 0)
+        return -EEXIST;
+
+   
+    char ruta_padre[PATH_MAX];
+
+    strcpy(ruta_padre,path);
+    eliminar_nombre_fichero(ruta_padre);
+
+   
+    inode *padre = NULL;
+
+    if (obtener_inodo_path(context,ruta_padre,&padre) == 0)
+        return -ENOENT;
+
+    if (!S_ISDIR(padre->inode_mode)) return -ENOTDIR;
+
+
+    if (inode_idx == 0 || inode_idx >= context->sb->inode_count)
+        return -ENOENT;
+
+
+    int total_dentries = padre->allocated_blocks *
+                         context->dentries_per_datablock;
+
+    for (int i = 0; i < total_dentries; i++){
+
+        dentry *dent = NULL;
+
+        obtener_dentry(context,padre,i,&dent);
+
+        if (dent == NULL) return -ENOENT;
+
+        if (dent->inode_idx == 0) continue;
+
+        if (strcmp(dent->name,nombre) == 0) return -EEXIST;
+    }
+
+
+    dentry *dent = NULL;
+
+    obtener_dentry_libre(context,padre,&dent);
+
+    if (dent == NULL) return -ENOSPC;
+
+
+    strcpy(dent->name,nombre);
+    dent->inode_idx = inode_idx;
+
+    return 0;
+}
+
+int remove_dentry(myfs_context *context, const char *path){
+
+
+    if (path == NULL || path[0] != '/') return -ENOENT;
+    if (strlen(path) >= PATH_MAX) return -ENOENT;
+
+  
+    char nombre[MAX_DENTRY_NAME_LENGTH];
+
+    if (nombre_de_fichero(nombre,sizeof(nombre),path) != 0)
+        return -ENOENT;
+
+    if (nombre[0] == '\0') return -ENOENT;
+    if (strcmp(nombre,".") == 0 || strcmp(nombre,"..") == 0)
+        return -ENOENT;
+
+
+    char ruta_padre[PATH_MAX];
+
+    strcpy(ruta_padre,path);
+    eliminar_nombre_fichero(ruta_padre);
+
+
+    inode *padre = NULL;
+
+    if (obtener_inodo_path(context,ruta_padre,&padre) == 0)
+        return -ENOENT;
+
+    if (!S_ISDIR(padre->inode_mode)) return -ENOENT;
+
+
+    int total_dentries = padre->allocated_blocks *
+                         context->dentries_per_datablock;
+
+    for (int i = 0; i < total_dentries; i++){
+
+        dentry *dent = NULL;
+
+        obtener_dentry(context,padre,i,&dent);
+
+        if (dent == NULL) return -ENOENT;
+
+        if (dent->inode_idx == 0) continue;
+
+        if (strcmp(dent->name,nombre) == 0){
+
+      
+            dent->inode_idx = 0;
+
+            return 0;
+        }
+    }
+
+
+    return -ENOENT;
+}
+
+void free_inode(myfs_context *context, uint32_t inode_idx){
+
+    if (inode_idx <= 1 || inode_idx >= context->sb->inode_count)
+        return;
+
+    
+    inode *inodo = NULL;
+
+    obtener_inodo(context,inode_idx,&inodo);
+
+    if (inodo == NULL) return;
+
+    if (inodo->allocated_blocks > DIRECT_POINTERS) return;
+
+    for (uint32_t i = 0; i < inodo->allocated_blocks; i++){
+
+        marcar_datablock_libre(context,inodo->direct_pointer[i]);
+    }
+
+    memset(inodo,0,sizeof(inode));
+
+    marcar_inodo_libre(context,inode_idx);
+
+    return;
+}
+
+int truncate_file(myfs_context *context, inode *inod, off_t size){
+
+    uint32_t tam_bloque = context->sb->datablock_size;
+    uint32_t tam_maximo = DIRECT_POINTERS * tam_bloque;
+
+    if (size > tam_maximo) return -EFBIG;
+
+    if (size == inod->file_size) return 0;
+
+    uint32_t bloques_necesarios = size / tam_bloque +
+                                 (size % tam_bloque != 0);
+
+    if (size < inod->file_size){
+
+        while (inod->allocated_blocks > bloques_necesarios){
+
+            uint32_t posicion = inod->allocated_blocks - 1;
+
+            marcar_datablock_libre(context,inod->direct_pointer[posicion]);
+
+            inod->direct_pointer[posicion] = 0;
+            inod->allocated_blocks--;
+        }
+
+        if (size % tam_bloque != 0){
+
+            uint8_t *datablock = NULL;
+
+            obtener_datablock(context,
+                              inod->direct_pointer[bloques_necesarios - 1],
+                              &datablock);
+
+            uint32_t desplazamiento = size % tam_bloque;
+
+            memset(datablock + desplazamiento,0,
+                   tam_bloque - desplazamiento);
+        }
+
+    } else {
+
+        if (bloques_necesarios > inod->allocated_blocks){
+
+            uint32_t bloques_adicionales =
+                bloques_necesarios - inod->allocated_blocks;
+
+            if (bloques_adicionales > context->sb->free_datablock_count)
+                return -ENOSPC;
+        }
+
+        uint32_t bloques_originales = inod->allocated_blocks;
+
+        while (inod->allocated_blocks < bloques_necesarios){
+
+            uint8_t *datablock = NULL;
+
+            obtener_datablock_libre(context,inod,&datablock);
+
+            if (datablock == NULL){
+
+                while (inod->allocated_blocks > bloques_originales){
+
+                    uint32_t posicion = inod->allocated_blocks - 1;
+
+                    marcar_datablock_libre(context,
+                                          inod->direct_pointer[posicion]);
+
+                    inod->direct_pointer[posicion] = 0;
+                    inod->allocated_blocks--;
+                }
+
+                return -ENOSPC;
+            }
+
+            memset(datablock,0,tam_bloque);
+        }
+
+        uint32_t offset = inod->file_size;
+
+        while (offset < size){
+
+            uint32_t bloque = offset / tam_bloque;
+            uint32_t desplazamiento = offset % tam_bloque;
+
+            uint8_t *datablock = NULL;
+
+            obtener_datablock(context,inod->direct_pointer[bloque],
+                              &datablock);
+
+            uint32_t bytes = tam_bloque - desplazamiento;
+
+            if (bytes > size - offset){
+                bytes = size - offset;
+            }
+
+            memset(datablock + desplazamiento,0,bytes);
+
+            offset += bytes;
+        }
+    }
+
+    inod->file_size = size;
+
+    return 0;
 }

@@ -29,25 +29,21 @@ int myfs_context_init(myfs_context *context, const char *backing_file);
 // If found returns inode index and *inod points to inode, else, return 0 and *inod points to NULL
 uint32_t obtener_inodo_path(myfs_context *contexto, const char *entrada, inode **inodo);
 
-// Get dentry number idx associated to inode inod
-// If inod is not directory or there is no dentry number idx, *dent points to NULL
-void get_dentry(myfs_context *context, inode *inod, int idx, dentry **dent);
-
 // Read contents from file associated to inode *inod into buffer buf
 // If successful returns 0, otherwise return error number
-uint32_t read_file(myfs_context *context, inode *inod, size_t size, off_t offset, char *buf)
+uint32_t leer_fichero(myfs_context *contexto, inode *inodo, size_t size, off_t offset, char *buf);
 
 // Write contents from buffer buf into file associated to inode *inod
 // If successful return 0, otherwise return error number
-uint32_t write_file(myfs_context *context, inode *inod, size_t size, off_t offset, char *buf);
+uint32_t escribir_fichero(myfs_context *contexto, inode *inodo, size_t size, off_t offset, char *buf);
 
 // Create new file and point *inod to associated inode
 // If successful, returns new file inode_idx, otherwise returns 0 and *inod points to NULL
-uint32_t create_new_file(myfs_context *context, const char *path, mode_t mode, uid_t uid, gid_t gid, inode **inod);
+uint32_t crear_fichero(myfs_context *contexto, const char *entrada, mode_t mode, uid_t uid, gid_t gid, inode **inodo);
 
 // Create new directory and point *inod to associated inode
 // If directory cannot be created *inod points to NULL
-void create_new_directory(myfs_context *context, const char *path, mode_t mode, uid_t uid, gid_t gid, inode **inod);
+void crear_directorio(myfs_context *context, const char *path, mode_t mode, uid_t uid, gid_t gid, inode **inod);
 
 // Añade en el padre de path una dentry con el ultimo componente apuntando a inode_idx
 // No toca link_count. Devuelve 0 o -ENOENT / -ENOTDIR / -ENAMETOOLONG / -EEXIST / -ENOSPC
