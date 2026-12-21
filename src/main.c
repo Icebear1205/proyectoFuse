@@ -1,5 +1,5 @@
-#include "../include/myfs_ops.h"
-#include "../include/disk_access.h"
+#include "../include/utils/operaciones_fs.h"
+#include "../include/utils/disk_access.h"
 
 #include <stdio.h>
 #include <stdlib.h>

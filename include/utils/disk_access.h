@@ -3,9 +3,9 @@
 
 #include <stdint.h>
 
-#include "fs_objects/superblock.h"
-#include "fs_objects/inode.h"
-#include "fs_objects/dentry.h"
+#include "estructuras_basicas/superblock.h"
+#include "estructuras_basicas/inode.h"
+#include "estructuras_basicas/dentry.h"
 
 typedef struct {
     int backing_file_fd;

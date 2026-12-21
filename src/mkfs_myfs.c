@@ -1,6 +1,6 @@
-#include "../include/fs_objects/superblock.h"
-#include "../include/fs_objects/inode.h"
-#include "../include/fs_objects/dentry.h"
+#include "../include/estructuras_basicas/superblock.h"
+#include "../include/estructuras_basicas/inode.h"
+#include "../include/estructuras_basicas/dentry.h"
 
 #include <stdio.h>
 #include <stdlib.h>

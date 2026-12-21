@@ -7,17 +7,15 @@ SIZE=64
 fuse_flags= -D_FILE_OFFSET_BITS=64 -lfuse -pthread
 
 OBJ= src/main.o \
-     src/myfs_ops.o \
-     src/disk_access.o \
-     src/herramientas/path_utils.o \
-     src/herramientas/bitmap_utils.o \
-     src/herramientas/inode_utils.o \
-     src/herramientas/datablock_utils.o \
-     src/herramientas/dentry_utils.o
+     src/utils/operaciones_fs.o \
+     src/utils/disk_access.o \
+     src/utils/path_utils.o \
+     src/utils/bitmap_utils.o \
+     src/utils/estructuras_basicas_utils.o
 
 HEADERS= $(wildcard include/*.h) \
          $(wildcard include/utils/*.h) \
-         $(wildcard include/fs_objects/*.h)
+         $(wildcard include/estructuras_basicas/*.h)
 
 .PHONY: all format mount umount debug clean
 

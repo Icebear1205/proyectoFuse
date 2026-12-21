@@ -1,10 +1,8 @@
 
-#include "../include/disk_access.h"
-#include "../include/utils/inode_utils.h"
-#include "../include/utils/bitmap_utils.h"
-#include "../include/utils/datablock_utils.h"
-#include "../include/utils/dentry_utils.h"
-#include "../include/utils/path_utils.h"
+#include "../../include/utils/disk_access.h"
+#include "../../include/utils/bitmap_utils.h"
+#include "../../include/utils/estructuras_basicas_utils.h"
+#include "../../include/utils/path_utils.h"
 
 #include <stddef.h>
 #include <stdint.h>
