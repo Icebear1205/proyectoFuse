@@ -15,13 +15,13 @@ static struct fuse_operations operaciones = {
     .unlink = myfs_rm,
     .mkdir = myfs_mkdir,
     .rmdir = myfs_rmdir,
-    .rename = myfs_rename
+    .rename = myfs_rename,
+    .truncate = myfs_truncate
 
 };
 
 int main(int argc, char *argv[]){
 
-    // Comprobamos los argumentos
     if (argc < 3){
         fprintf(stderr,
                 "Uso: %s <imagen> <punto_montaje> [opciones FUSE]\n",
@@ -30,13 +30,10 @@ int main(int argc, char *argv[]){
         return EXIT_FAILURE;
     }
 
-    // Obtenemos la ruta de la imagen de disco
     const char *backing_file = argv[1];
 
-    // Creamos el contexto
     myfs_context contexto;
 
-    // Inicializamos el contexto
     if (myfs_context_init(&contexto,backing_file) != 0){
 
         fprintf(stderr,"Error al inicializar la imagen de disco\n");
@@ -44,7 +41,6 @@ int main(int argc, char *argv[]){
         return EXIT_FAILURE;
     }
 
-    // Preparamos los argumentos que recibira FUSE
     argv[1] = argv[0];
     argv++;
     argc--;

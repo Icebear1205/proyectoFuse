@@ -3,9 +3,9 @@
 
 #include <stddef.h>
 
-void obtener_inodo(myfs_context *contexto, int indice, inode **inodo){
+void obtener_inodo(myfs_context *contexto, uint32_t indice, inode **inodo){
     // Comprobamos que el indice sea valido
-    if (indice <= 0 || indice >= contexto->sb->inode_count){
+    if (indice == 0 || indice > contexto->sb->inode_count){
         *inodo = NULL;
         return;
     }

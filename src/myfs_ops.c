@@ -1,6 +1,7 @@
 #include "../include/myfs_ops.h"
 #include "../include/disk_access.h"
 #include "../include/utils/path_utils.h"
+#include "../include/utils/dentry_utils.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -18,7 +19,7 @@ int myfs_getattr(const char *path, struct stat *st){
     inode *inodo;
 
     //Si no existe un inodoo de la ruta, devolvemos error
-    uint32_t idx = get_inode_by_path(contexto, path, &inodo);
+    uint32_t idx = obtener_inodo_path(contexto, path, &inodo);
     if(idx == 0) return -ENOENT;
 
     //Copiamos los datos del inodoo al stat
@@ -43,7 +44,7 @@ int myfs_readdir(const char *path, void *buf, fuse_fill_dir_t filler, off_t offs
 
     myfs_context *contexto = fuse_get_context()->private_data;
     inode *dir;
-    if (get_inode_by_path(contexto, path, &dir) == 0) return -ENOENT; //Comprobamos que la ruta existe
+    if (obtener_inodo_path(contexto, path, &dir) == 0) return -ENOENT; //Comprobamos que la ruta existe
     if (!S_ISDIR(dir->inode_mode)) return -ENOTDIR; //Comprobamos, si existe, que es un directorio y no un fichero
 
     //Añade . el directorio y .. el padre
@@ -53,7 +54,7 @@ int myfs_readdir(const char *path, void *buf, fuse_fill_dir_t filler, off_t offs
     //Recorremos los dentrys uno a uno 
     dentry *d;
     for (int i = 0; ; i++) {
-        get_dentry(contexto, dir, i, &d);
+        obtener_dentry(contexto, dir, i, &d);
         if (d == NULL) break;                    // fin de los bloques del directorio
         if (d->inode_idx == 0) continue;         // dentry libre
         if (strcmp(d->name, ".") == 0 || strcmp(d->name, "..") == 0) continue;  // ya añadidas
@@ -69,59 +70,100 @@ int myfs_open(const char *path, struct fuse_file_info *fi){ //El fichero se pued
     myfs_context *contexto = fuse_get_context()->private_data;
     inode *inodo;
 
-    if (get_inode_by_path(contexto, path, &inodo) == 0) return -ENOENT; 
+    if (obtener_inodo_path(contexto, path, &inodo) == 0) return -ENOENT; 
     if (S_ISDIR(inodo->inode_mode)) return -EISDIR;
 
     return 0;
 }
 
 int myfs_read(const char *path, char *buf, size_t size, off_t offset, struct fuse_file_info *fi){
+
     (void) fi;
 
     myfs_context *contexto = fuse_get_context()->private_data;
     inode *inodo;
 
-    if (get_inode_by_path(contexto, path, &inodo) == 0) return -ENOENT;
+    if (obtener_inodo_path(contexto,path,&inodo) == 0) return -ENOENT;
     if (S_ISDIR(inodo->inode_mode)) return -EISDIR;
-    if (offset < 0) return -EINVAL; //Condicion de que el offset no sea negativo
+    if (offset < 0) return -EINVAL;
+    if (size == 0) return 0;
 
-    // Recortamos la lectura al tamaño del fichero
-    if ((uint64_t) offset >= inodo->file_size) return 0;  // Si el offset es mas grande que el final del fichero, EOF
-    if ((uint64_t) offset + size > inodo->file_size) size = inodo->file_size - offset; //Si piden mas bytes de los que quedan, reducimos size
+    // Comprobamos si hemos llegado al final del fichero
+    if ((uint64_t)offset >= inodo->file_size) return 0;
 
-    uint32_t err = read_file(contexto, inodo, size, offset, buf); //Llamamos a read_file de disk_access para leer
-    if (err) return -(int) err; //Como devuelve un numero positivo si da error, lo convertimos a negativo
+    // Recortamos la lectura al tamano del fichero
+    if (size > inodo->file_size - (uint64_t)offset){
+        size = inodo->file_size - (uint64_t)offset;
+    }
 
-    clock_gettime(CLOCK_REALTIME, &inodo->inode_atime); 
-    return (int) size;  // FUSE espera el numero de bytes leidos, eso es lo que devolvemos
+    // Leemos los datos del fichero
+    uint32_t bytes_leidos =
+        leer_fichero(contexto,inodo,size,offset,buf);
+
+    // Comprobamos que se han leido todos los bytes
+    if (bytes_leidos != size) return -EIO;
+
+    // Actualizamos el tiempo de acceso
+    clock_gettime(CLOCK_REALTIME,&inodo->inode_atime);
+
+    return (int)bytes_leidos;
 }
 
 int myfs_write(const char *path, const char *buf, size_t size, off_t offset, struct fuse_file_info *fi){
+
     (void) fi;
 
     myfs_context *contexto = fuse_get_context()->private_data;
     inode *inodo;
 
-    if (get_inode_by_path(contexto, path, &inodo) == 0) return -ENOENT;
+    if (obtener_inodo_path(contexto,path,&inodo) == 0) return -ENOENT;
     if (S_ISDIR(inodo->inode_mode)) return -EISDIR;
     if (offset < 0) return -EINVAL;
-    if (size == 0) return 0; //Condicion de que el tamaño de bytes a escribir no puede ser 0 
+    if (size == 0) return 0;
 
-    //Tamaño maximo de un fichero
-    uint64_t max = (uint64_t) DIRECT_POINTERS * contexto->sb->datablock_size;
+    // Calculamos el tamano maximo de un fichero
+    uint64_t max =
+        (uint64_t)DIRECT_POINTERS * contexto->sb->datablock_size;
 
-    if ((uint64_t) offset >= max) return -EFBIG;
-    if ((uint64_t) offset + size > max) size = max - offset;  // escritura parcial, la escritura se pasaría del offset asi que escribe hasta donde quepa
+    // Comprobamos que la escritura no supera el tamano maximo
+    if ((uint64_t)offset >= max ||
+        size > max - (uint64_t)offset){
 
-    uint32_t err = write_file(contexto, inodo, size, offset, buf); //llamamos a la funciond e disk_access
-    if (err) return -(int) err;
+        return -EFBIG;
+    }
 
-    //Actualizamos el tamaño si el fichero crece
-    if ((uint64_t) offset + size > inodo->file_size) inodo->file_size = offset + size;
+    // Calculamos los bloques necesarios para la escritura
+    uint64_t fin = (uint64_t)offset + size;
 
-    clock_gettime(CLOCK_REALTIME, &inodo->inode_mtime);
-    inodo->inode_ctime = inodo->inode_mtime;
-    return (int) size;  // FUSE espera el numero de bytes escritos
+    uint32_t bloques_necesarios =
+        (fin + contexto->sb->datablock_size - 1) /
+        contexto->sb->datablock_size;
+
+    // Comprobamos si hay suficientes bloques libres
+    if (bloques_necesarios > inodo->allocated_blocks){
+
+        uint32_t bloques_adicionales =
+            bloques_necesarios - inodo->allocated_blocks;
+
+        if (bloques_adicionales > contexto->sb->free_datablock_count){
+            return -ENOSPC;
+        }
+    }
+
+    // Escribimos los datos en el fichero
+    uint32_t bytes_escritos =
+        escribir_fichero(contexto,inodo,size,offset,buf);
+
+    // Actualizamos los tiempos si se han escrito datos
+    if (bytes_escritos > 0){
+        clock_gettime(CLOCK_REALTIME,&inodo->inode_mtime);
+        inodo->inode_ctime = inodo->inode_mtime;
+    }
+
+    // Comprobamos que la escritura se ha completado
+    if (bytes_escritos != size) return -EIO;
+
+    return (int)bytes_escritos;
 }
 
 int myfs_create(const char *path, mode_t mode, struct fuse_file_info *fi){
@@ -132,7 +174,7 @@ int myfs_create(const char *path, mode_t mode, struct fuse_file_info *fi){
     myfs_context *contexto = contextoFuse->private_data;
     inode *inodo, *padre;
 
-    if (get_inode_by_path(contexto, path, &inodo) != 0) return -EEXIST; //Si ya existe, error
+    if (obtener_inodo_path(contexto, path, &inodo) != 0) return -EEXIST; //Si ya existe, error
 
     //El nombre del fichero debe de caber en una dentry
     char nombre[MAX_DENTRY_NAME_LENGTH];
@@ -144,10 +186,10 @@ int myfs_create(const char *path, mode_t mode, struct fuse_file_info *fi){
     ruta_padre[PATH_MAX - 1] = '\0';
     eliminar_nombre_fichero(ruta_padre);
 
-    if (get_inode_by_path(contexto, ruta_padre, &padre) == 0) return -ENOENT;
+    if (obtener_inodo_path(contexto, ruta_padre, &padre) == 0) return -ENOENT;
     if (!S_ISDIR(padre->inode_mode)) return -ENOTDIR;
 
-    uint32_t idx = create_new_file(contexto, path, (mode & 07777) | S_IFREG, contextoFuse->uid, contextoFuse->gid, &inodo);
+    uint32_t idx = crear_fichero(contexto, path, (mode & 07777) | S_IFREG, contextoFuse->uid, contextoFuse->gid, &inodo);
     if (idx == 0) return -ENOSPC;
 
     clock_gettime(CLOCK_REALTIME, &padre->inode_mtime);
@@ -160,7 +202,7 @@ int myfs_rm(const char *path){
     inode *inodo, *padre;
     int r;
 
-    uint32_t idx = get_inode_by_path(contexto, path, &inodo);
+    uint32_t idx = obtener_inodo_path(contexto, path, &inodo);
     if (idx == 0) return -ENOENT;
     if (S_ISDIR(inodo->inode_mode)) return -EISDIR;
 
@@ -168,10 +210,10 @@ int myfs_rm(const char *path){
     strncpy(ruta_padre, path, PATH_MAX - 1);
     ruta_padre[PATH_MAX - 1] = '\0';
     eliminar_nombre_fichero(ruta_padre);
-    if (get_inode_by_path(contexto, ruta_padre, &padre) == 0) return -ENOENT;
+    if (obtener_inodo_path(contexto, ruta_padre, &padre) == 0) return -ENOENT;
 
     //Quitamos el nombre del fichero del directorio en el que esta 
-    if ((r = remove_dentry(contexto, path)) != 0) return r;
+    if ((r = eliminar_dentry(contexto, path)) != 0) return r;
 
     //Restamos un enlace
     inodo->inode_link_count--;
@@ -179,7 +221,7 @@ int myfs_rm(const char *path){
 
     //Si no hay enlaces a inodos, liberamos
     if (inodo->inode_link_count == 0)
-        free_inode(contexto, idx);
+        liberar_inode(contexto, idx);
 
     clock_gettime(CLOCK_REALTIME, &padre->inode_mtime);
     padre->inode_ctime = padre->inode_mtime;
@@ -191,7 +233,7 @@ int myfs_mkdir(const char *path, mode_t mode){
     myfs_context *contexto = contextoFuse->private_data;
     inode *inodo, *padre;
 
-    if (get_inode_by_path(contexto, path, &inodo) != 0) return -EEXIST;
+    if (obtener_inodo_path(contexto, path, &inodo) != 0) return -EEXIST;
 
     char nombre[MAX_DENTRY_NAME_LENGTH];
     if (nombre_de_fichero(nombre, sizeof(nombre), path) != 0) return -ENAMETOOLONG;
@@ -200,12 +242,12 @@ int myfs_mkdir(const char *path, mode_t mode){
     strncpy(ruta_padre, path, PATH_MAX - 1);
     ruta_padre[PATH_MAX - 1] = '\0';
     eliminar_nombre_fichero(ruta_padre);
-    if (get_inode_by_path(contexto, ruta_padre, &padre) == 0) return -ENOENT;
+    if (obtener_inodo_path(contexto, ruta_padre, &padre) == 0) return -ENOENT;
     if (!S_ISDIR(padre->inode_mode)) return -ENOTDIR;
     if (padre->inode_link_count == UINT16_MAX) return -EMLINK; //Comprobamos que el contador de enlaces del padre no esté al máximo, porque al crear el directorio se le suma 1
 
     //Cremamos el nuevo directorio
-    create_new_directory(contexto, path, (mode & 07777) | S_IFDIR, contextoFuse->uid, contextoFuse->gid, &inodo);
+    crear_directorio(contexto, path, (mode & 07777) | S_IFDIR, contextoFuse->uid, contextoFuse->gid, &inodo);
     if (inodo == NULL) return -ENOSPC; //Comprobamos que hemos creado el directorio con exito
 
     padre->inode_link_count++;  //El padre gana un enlace
@@ -220,14 +262,14 @@ int myfs_rmdir(const char *path){
     dentry *d;
     int r;
 
-    uint32_t idx = get_inode_by_path(contexto, path, &directorio);
+    uint32_t idx = obtener_inodo_path(contexto, path, &directorio);
     if (idx == 0) return -ENOENT;
     if (!S_ISDIR(directorio->inode_mode)) return -ENOTDIR;
     if (idx == ROOT_INODE_IDX) return -EBUSY; //Que no sea la raiz, esta no se puede borrar
 
     //Comprobamos que este vacío el directorio, si no está vacío no se puede eliminar ya que los inodos de los archivos dentro del directorio quedarían marcados como ocupados y ya la raiz no tendria manerda de acceder a ellos
     for (int i = 0; ; i++) {
-        get_dentry(contexto, directorio, i, &d);
+        obtener_dentry(contexto, directorio, i, &d);
         if (d == NULL) break;
         if (d->inode_idx != 0 && strcmp(d->name, ".") != 0 && strcmp(d->name, "..") != 0)
             return -ENOTEMPTY;
@@ -237,10 +279,10 @@ int myfs_rmdir(const char *path){
     strncpy(ruta_padre, path, PATH_MAX - 1);
     ruta_padre[PATH_MAX - 1] = '\0';
     eliminar_nombre_fichero(ruta_padre);
-    if (get_inode_by_path(contexto, ruta_padre, &padre) == 0) return -ENOENT;
+    if (obtener_inodo_path(contexto, ruta_padre, &padre) == 0) return -ENOENT;
 
-    if ((r = remove_dentry(contexto, path)) != 0) return r;
-    free_inode(contexto, idx);
+    if ((r = eliminar_dentry(contexto, path)) != 0) return r;
+    liberar_inode(contexto, idx);
 
     //Restamos el enlace al padre
     padre->inode_link_count--;
@@ -256,7 +298,7 @@ int myfs_rename(const char *oldpath , const char *newpath){
     int r;
 
     // Validamos que lo que queremos mover realmente existe
-    uint32_t idx = get_inode_by_path(contexto, oldpath, &inodo);
+    uint32_t idx = obtener_inodo_path(contexto, oldpath, &inodo);
     if (idx == 0) return -ENOENT;
     if (idx == ROOT_INODE_IDX) return -EBUSY; //Tampoco puede ser la raiz
     if (strcmp(oldpath, newpath) == 0) return 0; //Si origen y destino son la misma ruta no hay nada que hacer
@@ -270,13 +312,13 @@ int myfs_rename(const char *oldpath , const char *newpath){
     strncpy(ruta_padre, oldpath, PATH_MAX - 1);
     ruta_padre[PATH_MAX - 1] = '\0';
     eliminar_nombre_fichero(ruta_padre);
-    uint32_t idx_pv = get_inode_by_path(contexto, ruta_padre, &padre_viejo);
+    uint32_t idx_pv = obtener_inodo_path(contexto, ruta_padre, &padre_viejo);
     if (idx_pv == 0) return -ENOENT;
 
     strncpy(ruta_padre, newpath, PATH_MAX - 1);
     ruta_padre[PATH_MAX - 1] = '\0';
     eliminar_nombre_fichero(ruta_padre);
-    uint32_t idx_pn = get_inode_by_path(contexto, ruta_padre, &padre_nuevo);
+    uint32_t idx_pn = obtener_inodo_path(contexto, ruta_padre, &padre_nuevo);
     if (idx_pn == 0) return -ENOENT;
     if (!S_ISDIR(padre_nuevo->inode_mode)) return -ENOTDIR;
 
@@ -290,38 +332,38 @@ int myfs_rename(const char *oldpath , const char *newpath){
     }
 
     // Si el destino ya existe (fichero o directorio), lo borramos para sustituirlo
-    uint32_t idx_dest = get_inode_by_path(contexto, newpath, &destino);
+    uint32_t idx_dest = obtener_inodo_path(contexto, newpath, &destino);
     if (idx_dest != 0) {
         if (idx_dest == idx) return 0;
 
         if (S_ISDIR(destino->inode_mode)) {
             if (!es_dir) return -EISDIR;
             for (int i = 0; ; i++) {
-                get_dentry(contexto, destino, i, &d);
+                obtener_dentry(contexto, destino, i, &d);
                 if (d == NULL) break;
                 if (d->inode_idx != 0 && strcmp(d->name, ".") != 0 && strcmp(d->name, "..") != 0)
                     return -ENOTEMPTY;
             }
-            if ((r = remove_dentry(contexto, newpath)) != 0) return r;
-            free_inode(contexto, idx_dest);
+            if ((r = eliminar_dentry(contexto, newpath)) != 0) return r;
+            liberar_inode(contexto, idx_dest);
             padre_nuevo->inode_link_count--;
         } else {
             if (es_dir) return -ENOTDIR;
-            if ((r = remove_dentry(contexto, newpath)) != 0) return r;
+            if ((r = eliminar_dentry(contexto, newpath)) != 0) return r;
             destino->inode_link_count--;
             if (destino->inode_link_count == 0)
-                free_inode(contexto, idx_dest);
+                liberar_inode(contexto, idx_dest);
         }
     }
 
     // Movemos la dentry
-    if ((r = add_dentry(contexto, newpath, idx)) != 0) return r;
-    if ((r = remove_dentry(contexto, oldpath)) != 0) return r;
+    if ((r = anadir_dentry(contexto, newpath, idx)) != 0) return r;
+    if ((r = eliminar_dentry(contexto, oldpath)) != 0) return r;
 
     // Si un directorio cambia de padre
     if (es_dir && idx_pv != idx_pn) {
         for (int i = 0; ; i++) {
-            get_dentry(contexto, inodo, i, &d);
+            obtener_dentry(contexto, inodo, i, &d);
             if (d == NULL) break;
             if (d->inode_idx != 0 && strcmp(d->name, "..") == 0) {
                 d->inode_idx = idx_pn;
@@ -341,16 +383,37 @@ int myfs_rename(const char *oldpath , const char *newpath){
     return 0;
 }
 
-void myfs_destroy(void *private_data){
-    //De esta manera, lo destruimos todo 
-    myfs_context_destroy((myfs_context *) private_data);
+int myfs_truncate(const char *path, off_t offset){
 
+    myfs_context *contexto = fuse_get_context()->private_data;
+    inode *inodo;
+
+    // Comprobamos que el fichero existe
+    if (obtener_inodo_path(contexto,path,&inodo) == 0){
+        return -ENOENT;
+    }
+
+    // Comprobamos que no es un directorio
+    if (S_ISDIR(inodo->inode_mode)) return -EISDIR;
+
+    // Comprobamos que el nuevo tamano es valido
+    if (offset < 0) return -EINVAL;
+
+    // Modificamos el tamano del fichero
+    int resultado = truncate_file(contexto,inodo,offset);
+
+    if (resultado != 0) return resultado;
+
+    // Actualizamos los tiempos
+    clock_gettime(CLOCK_REALTIME,&inodo->inode_mtime);
+    inodo->inode_ctime = inodo->inode_mtime;
+
+    return 0;
 }
 
 //opcional
 int myfs_chmod(const char *path, mode_t mode);
 int myfs_chown(const char *path, uid_t uid, gid_t gid);
-int myfs_truncate(const char *path, off_t offset);
 int myfs_utimens(const char *path, const struct timespec tv[2]);
 int myfs_symlink(const char *target, const char *linkpath);
 int myfs_hardlink(const char *oldpath, const char *newpath);

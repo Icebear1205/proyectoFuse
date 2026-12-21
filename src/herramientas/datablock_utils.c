@@ -5,7 +5,7 @@
 
 void obtener_datablock(myfs_context *contexto, uint32_t indice, uint8_t **datablock){
     // Comprobamos que el indice sea valido
-    if (indice == 0 || indice >= contexto->sb->datablock_count){
+    if (indice == 0 || indice > contexto->sb->datablock_count){
         *datablock = NULL;
         return;
     }

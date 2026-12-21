@@ -22,39 +22,34 @@ typedef struct {
     uint16_t dentries_per_datablock;
 } myfs_context;
 
-// Initialise myfs_context_struct reading from backing file
+// Inicia el sistema de ficheros usando el backing_file
 int myfs_context_init(myfs_context *context, const char *backing_file);
 
-// Get inode by its file path
-// If found returns inode index and *inod points to inode, else, return 0 and *inod points to NULL
+// Obtiene el inodo referenciado por el path(entrada) 
 uint32_t obtener_inodo_path(myfs_context *contexto, const char *entrada, inode **inodo);
 
-// Read contents from file associated to inode *inod into buffer buf
-// If successful returns 0, otherwise return error number
+// Lee el fichero, y devuelve los bytes leidos.
 uint32_t leer_fichero(myfs_context *contexto, inode *inodo, size_t size, off_t offset, char *buf);
 
-// Write contents from buffer buf into file associated to inode *inod
-// If successful return 0, otherwise return error number
-uint32_t escribir_fichero(myfs_context *contexto, inode *inodo, size_t size, off_t offset, char *buf);
+// Escribe el en fichero y devuelve los bytes escritos
+uint32_t escribir_fichero(myfs_context *contexto, inode *inodo, size_t size, off_t offset,const char *buf);
 
-// Create new file and point *inod to associated inode
-// If successful, returns new file inode_idx, otherwise returns 0 and *inod points to NULL
+// Crea el fichero 
 uint32_t crear_fichero(myfs_context *contexto, const char *entrada, mode_t mode, uid_t uid, gid_t gid, inode **inodo);
 
-// Create new directory and point *inod to associated inode
-// If directory cannot be created *inod points to NULL
+// Crea un nuevo fichero
 void crear_directorio(myfs_context *context, const char *path, mode_t mode, uid_t uid, gid_t gid, inode **inod);
 
 // Añade en el padre de path una dentry con el ultimo componente apuntando a inode_idx
 // No toca link_count. Devuelve 0 o -ENOENT / -ENOTDIR / -ENAMETOOLONG / -EEXIST / -ENOSPC
-int add_dentry(myfs_context *context, const char *path, uint32_t inode_idx);
+int anadir_dentry(myfs_context *context, const char *path, uint32_t inode_idx);
 
 // Quita del padre la dentry del ultimo componente de path (pone inode_idx = 0)
 // No toca el inodo ni su link_count. Devuelve 0 o -ENOENT
-int remove_dentry(myfs_context *context, const char *path);
+int eliminar_dentry(myfs_context *context, const char *path);
 
 // Libera los bloques de datos del inodo inode_idx y despues el propio inodo
-void free_inode(myfs_context *context, uint32_t inode_idx);
+void liberar_inode(myfs_context *context, uint32_t inode_idx);
 
 // Cambia el tamaño del fichero (libera o reserva bloques). Devuelve 0, -EFBIG o -ENOSPC
 int truncate_file(myfs_context *context, inode *inod, off_t size);

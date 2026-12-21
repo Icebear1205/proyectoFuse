@@ -70,7 +70,7 @@ uint32_t leer_fichero(myfs_context *contexto, inode *inodo, size_t size, off_t o
 
     if (offset < 0 || offset >= inodo->file_size) return 0;
 
-    if (size > inodo->file_size - offset){
+    if (size >  (size_t)inodo->file_size - offset){
         size = inodo->file_size - offset;
     }
 
@@ -107,7 +107,7 @@ uint32_t leer_fichero(myfs_context *contexto, inode *inodo, size_t size, off_t o
     return bytes_leidos;
 }
 
-uint32_t escribir_fichero(myfs_context *contexto, inode *inodo, size_t size, off_t offset, char *buf){
+uint32_t escribir_fichero(myfs_context *contexto, inode *inodo, size_t size, off_t offset,const char *buf){
     if (!S_ISREG(inodo->inode_mode)) return 0;
     if (offset < 0 || size == 0) return 0;
 
@@ -116,7 +116,7 @@ uint32_t escribir_fichero(myfs_context *contexto, inode *inodo, size_t size, off
 
     if (offset >= tam_maximo) return 0;
 
-    if (size > tam_maximo - offset){
+    if (size >  (size_t)(tam_maximo - offset)){
         size = tam_maximo - offset;
     }
 
@@ -319,11 +319,9 @@ void crear_directorio(myfs_context *contexto, const char *entrada, mode_t mode, 
 
 int myfs_context_init(myfs_context *contexto, const char *backing_file){
 
-  
     memset(contexto,0,sizeof(myfs_context));
     contexto->backing_file_fd = -1;
 
-   
     contexto->backing_file_fd = open(backing_file,O_RDWR);
 
     if (contexto->backing_file_fd == -1) return -1;
@@ -337,15 +335,16 @@ int myfs_context_init(myfs_context *contexto, const char *backing_file){
     }
 
 
-    if (informacion.st_size < (off_t)sizeof(superblock) ||
+    if (!S_ISREG(informacion.st_mode) ||
+        informacion.st_size < (off_t)sizeof(superblock) ||
         (uintmax_t)informacion.st_size > SIZE_MAX){
+
         close(contexto->backing_file_fd);
         contexto->backing_file_fd = -1;
         return -1;
     }
 
     size_t tam_imagen = informacion.st_size;
-
 
     void *memoria = mmap(
         NULL,
@@ -362,20 +361,100 @@ int myfs_context_init(myfs_context *contexto, const char *backing_file){
         return -1;
     }
 
-
     uint8_t *base = memoria;
-
 
     contexto->sb = (superblock *)base;
 
-    
+
+    if (contexto->sb->datablock_size != 4096){
+        munmap(memoria,tam_imagen);
+        close(contexto->backing_file_fd);
+        memset(contexto,0,sizeof(myfs_context));
+        contexto->backing_file_fd = -1;
+        return -1;
+    }
+
+  
+    if (contexto->sb->inode_count == 0 ||
+        contexto->sb->datablock_count == 0 ||
+        contexto->sb->free_inode_count >= contexto->sb->inode_count ||
+        contexto->sb->free_datablock_count >= contexto->sb->datablock_count){
+
+        munmap(memoria,tam_imagen);
+        close(contexto->backing_file_fd);
+        memset(contexto,0,sizeof(myfs_context));
+        contexto->backing_file_fd = -1;
+        return -1;
+    }
+
+
     contexto->inode_bitmap_size =
-        contexto->sb->inode_count / 8 +
-        (contexto->sb->inode_count % 8 != 0);
+        contexto->sb->inode_count / 8 + 1;
 
     contexto->datablock_bitmap_size =
-        contexto->sb->datablock_count / 8 +
-        (contexto->sb->datablock_count % 8 != 0);
+        contexto->sb->datablock_count / 8 + 1;
+
+
+    uint64_t tam_tabla_inodos =
+        ((uint64_t)contexto->sb->inode_count + 1) *
+        sizeof(inode);
+
+    uint64_t tam_tabla_datablocks =
+        ((uint64_t)contexto->sb->datablock_count + 1) *
+        contexto->sb->datablock_size;
+
+ 
+    uint64_t fin_bitmap_inodos =
+        (uint64_t)contexto->sb->inode_bitmap_start +
+        contexto->inode_bitmap_size;
+
+    uint64_t fin_bitmap_datablocks =
+        (uint64_t)contexto->sb->datablock_bitmap_start +
+        contexto->datablock_bitmap_size;
+
+    uint64_t fin_tabla_inodos =
+        (uint64_t)contexto->sb->inode_table +
+        tam_tabla_inodos;
+
+    uint64_t fin_tabla_datablocks =
+        (uint64_t)contexto->sb->datablock_table +
+        tam_tabla_datablocks;
+
+
+    if (fin_bitmap_inodos > tam_imagen ||
+        fin_bitmap_datablocks > tam_imagen ||
+        fin_tabla_inodos > tam_imagen ||
+        fin_tabla_datablocks > tam_imagen){
+
+        munmap(memoria,tam_imagen);
+        close(contexto->backing_file_fd);
+        memset(contexto,0,sizeof(myfs_context));
+        contexto->backing_file_fd = -1;
+        return -1;
+    }
+
+    if (contexto->sb->inode_bitmap_start < sizeof(superblock) ||
+        contexto->sb->datablock_bitmap_start < fin_bitmap_inodos ||
+        contexto->sb->inode_table < fin_bitmap_datablocks ||
+        contexto->sb->datablock_table < fin_tabla_inodos){
+
+        munmap(memoria,tam_imagen);
+        close(contexto->backing_file_fd);
+        memset(contexto,0,sizeof(myfs_context));
+        contexto->backing_file_fd = -1;
+        return -1;
+    }
+
+
+    if (contexto->sb->inode_table % _Alignof(inode) != 0 ||
+        contexto->sb->datablock_table % _Alignof(dentry) != 0){
+
+        munmap(memoria,tam_imagen);
+        close(contexto->backing_file_fd);
+        memset(contexto,0,sizeof(myfs_context));
+        contexto->backing_file_fd = -1;
+        return -1;
+    }
 
   
     contexto->inode_bitmap =
@@ -384,21 +463,135 @@ int myfs_context_init(myfs_context *contexto, const char *backing_file){
     contexto->datablock_bitmap =
         base + contexto->sb->datablock_bitmap_start;
 
-   
+
     contexto->inode_table =
         (inode *)(base + contexto->sb->inode_table);
 
     contexto->datablock_table =
         base + contexto->sb->datablock_table;
 
-
+  
     contexto->dentries_per_datablock =
         contexto->sb->datablock_size / sizeof(dentry);
+
+
+    uint32_t indice_inodo = contexto->sb->free_inode_idx;
+    uint32_t indice_bloque = contexto->sb->free_datablock_idx;
+
+
+    if ((contexto->sb->free_inode_count == 0 &&
+         indice_inodo != 0) ||
+
+        (contexto->sb->free_inode_count > 0 &&
+         (indice_inodo <= 1 ||
+          indice_inodo > contexto->sb->inode_count ||
+          (contexto->inode_bitmap[indice_inodo / 8] &
+           (1 << (7 - indice_inodo % 8)))))){
+
+        munmap(memoria,tam_imagen);
+        close(contexto->backing_file_fd);
+        memset(contexto,0,sizeof(myfs_context));
+        contexto->backing_file_fd = -1;
+        return -1;
+    }
+
+
+    if ((contexto->sb->free_datablock_count == 0 &&
+         indice_bloque != 0) ||
+
+        (contexto->sb->free_datablock_count > 0 &&
+         (indice_bloque <= 1 ||
+          indice_bloque > contexto->sb->datablock_count ||
+          (contexto->datablock_bitmap[indice_bloque / 8] &
+           (1 << (7 - indice_bloque % 8)))))){
+
+        munmap(memoria,tam_imagen);
+        close(contexto->backing_file_fd);
+        memset(contexto,0,sizeof(myfs_context));
+        contexto->backing_file_fd = -1;
+        return -1;
+    }
+
+ 
+    if ((contexto->inode_bitmap[0] & 0xC0) != 0xC0 ||
+        (contexto->datablock_bitmap[0] & 0xC0) != 0xC0){
+
+        munmap(memoria,tam_imagen);
+        close(contexto->backing_file_fd);
+        memset(contexto,0,sizeof(myfs_context));
+        contexto->backing_file_fd = -1;
+        return -1;
+    }
+
+
+    inode *raiz = &contexto->inode_table[1];
+
+
+    if (!S_ISDIR(raiz->inode_mode) ||
+        raiz->inode_link_count < 2 ||
+        raiz->allocated_blocks == 0 ||
+        raiz->allocated_blocks > DIRECT_POINTERS ||
+        raiz->direct_pointer[0] != 1){
+
+        munmap(memoria,tam_imagen);
+        close(contexto->backing_file_fd);
+        memset(contexto,0,sizeof(myfs_context));
+        contexto->backing_file_fd = -1;
+        return -1;
+    }
+
+    for (uint32_t i = 0; i < raiz->allocated_blocks; i++){
+
+        uint32_t indice = raiz->direct_pointer[i];
+
+        if (indice == 0 ||
+            indice > contexto->sb->datablock_count ||
+            !(contexto->datablock_bitmap[indice / 8] &
+              (1 << (7 - indice % 8)))){
+
+            munmap(memoria,tam_imagen);
+            close(contexto->backing_file_fd);
+            memset(contexto,0,sizeof(myfs_context));
+            contexto->backing_file_fd = -1;
+            return -1;
+        }
+
+        for (uint32_t j = 0; j < i; j++){
+
+            if (raiz->direct_pointer[j] == indice){
+
+                munmap(memoria,tam_imagen);
+                close(contexto->backing_file_fd);
+                memset(contexto,0,sizeof(myfs_context));
+                contexto->backing_file_fd = -1;
+                return -1;
+            }
+        }
+    }
+
+    uint8_t *bloque_raiz =
+        contexto->datablock_table +
+        (size_t)raiz->direct_pointer[0] *
+        contexto->sb->datablock_size;
+
+    dentry *dentries = (dentry *)bloque_raiz;
+
+    if (dentries[0].inode_idx != 1 ||
+        strncmp(dentries[0].name,".",MAX_DENTRY_NAME_LENGTH) != 0 ||
+        dentries[1].inode_idx != 1 ||
+        strncmp(dentries[1].name,"..",MAX_DENTRY_NAME_LENGTH) != 0){
+
+        munmap(memoria,tam_imagen);
+        close(contexto->backing_file_fd);
+        memset(contexto,0,sizeof(myfs_context));
+        contexto->backing_file_fd = -1;
+        return -1;
+    }
 
     return 0;
 }
 
-int add_dentry(myfs_context *context, const char *path, uint32_t inode_idx){
+int anadir_dentry(myfs_context *context, const char *path, uint32_t inode_idx){
 
 
     if (path == NULL || path[0] != '/') return -ENOENT;
@@ -429,7 +622,7 @@ int add_dentry(myfs_context *context, const char *path, uint32_t inode_idx){
     if (!S_ISDIR(padre->inode_mode)) return -ENOTDIR;
 
 
-    if (inode_idx == 0 || inode_idx >= context->sb->inode_count)
+    if (inode_idx == 0 || inode_idx > context->sb->inode_count)
         return -ENOENT;
 
 
@@ -463,7 +656,7 @@ int add_dentry(myfs_context *context, const char *path, uint32_t inode_idx){
     return 0;
 }
 
-int remove_dentry(myfs_context *context, const char *path){
+int eliminar_dentry(myfs_context *context, const char *path){
 
 
     if (path == NULL || path[0] != '/') return -ENOENT;
@@ -520,9 +713,9 @@ int remove_dentry(myfs_context *context, const char *path){
     return -ENOENT;
 }
 
-void free_inode(myfs_context *context, uint32_t inode_idx){
+void liberar_inode(myfs_context *context, uint32_t inode_idx){
 
-    if (inode_idx <= 1 || inode_idx >= context->sb->inode_count)
+    if (inode_idx <= 1 || inode_idx > context->sb->inode_count)
         return;
 
     

@@ -73,7 +73,7 @@ void obtener_dentry_libre(myfs_context *contexto, inode *inodo, dentry **dent){
     // Reservamos un nuevo bloque de datos
     uint8_t *datablock = NULL;
 
-    obtener_datablock_libre(contexto, dir, &datablock);
+    obtener_datablock_libre(contexto, inodo, &datablock);
 
     if (datablock == NULL){
         return;

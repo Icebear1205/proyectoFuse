@@ -11,7 +11,7 @@ static int bit_ocupado(const uint8_t *bitmap, uint32_t indice)
 
 void marcar_inodo_usado(myfs_context *contexto, uint32_t indice){
     // Comprobamos que el indice sea valido
-    if (indice == 0 || indice >= contexto->sb->inode_count) {
+    if (indice == 0 || indice > contexto->sb->inode_count) {
         return;
     }
 
@@ -30,9 +30,9 @@ void marcar_inodo_usado(myfs_context *contexto, uint32_t indice){
     
     contexto->sb->free_inode_idx = 0;
     //buscamos siguiente inodo libre
-    for (uint32_t i = 1; i < contexto->sb->inode_count; i++) {
-        if (!bit_ocupado(context->inode_bitmap, i)) {
-            context->sb->free_inode_idx = i;
+    for (uint32_t i = 1; i <= contexto->sb->inode_count; i++) {
+        if (!bit_ocupado(contexto->inode_bitmap, i)) {
+            contexto->sb->free_inode_idx = i;
             break;
         }
     }
@@ -41,7 +41,7 @@ void marcar_inodo_usado(myfs_context *contexto, uint32_t indice){
 
 void marcar_inodo_libre(myfs_context *contexto, uint32_t indice){
     // Comprobamos que el indice sea valido
-    if (indice == 0 || indice >= contexto->sb->inode_count) {
+    if (indice == 0 || indice > contexto->sb->inode_count) {
         return;
     }
 
@@ -58,7 +58,7 @@ void marcar_inodo_libre(myfs_context *contexto, uint32_t indice){
     
     contexto->sb->free_inode_count++;
     
-    if (contexto->sb->free_inode_idx == 0 || indice < contexto->sb->free_inode_idx){
+    if (contexto->sb->free_inode_idx == 0 || indice <= contexto->sb->free_inode_idx){
         contexto->sb->free_inode_idx = indice;
     }
     
@@ -67,7 +67,7 @@ void marcar_inodo_libre(myfs_context *contexto, uint32_t indice){
 
 //Las funciones para datablocks siguen la misma logica que las de inodos.
 void marcar_datablock_usado(myfs_context *contexto, uint32_t indice){
-    if (indice == 0 || indice >= contexto->sb->datablock_count) {
+    if (indice == 0 || indice > contexto->sb->datablock_count) {
         return;
     }
 
@@ -84,7 +84,7 @@ void marcar_datablock_usado(myfs_context *contexto, uint32_t indice){
 
     contexto->sb->free_datablock_idx = 0;
 
-    for (uint32_t i = 1; i < contexto->sb->datablock_count; i++) {
+    for (uint32_t i = 1; i <= contexto->sb->datablock_count; i++) {
         if (!bit_ocupado(contexto->datablock_bitmap, i)) {
             contexto->sb->free_datablock_idx = i;
             break;
@@ -95,7 +95,7 @@ void marcar_datablock_usado(myfs_context *contexto, uint32_t indice){
 }
 
 void marcar_datablock_libre(myfs_context *contexto, uint32_t indice){
-    if (indice == 0 || indice >= contexto->sb->datablock_count) {
+    if (indice == 0 || indice > contexto->sb->datablock_count) {
         return;
     }
 
@@ -110,7 +110,7 @@ void marcar_datablock_libre(myfs_context *contexto, uint32_t indice){
 
     contexto->sb->free_datablock_count++;
 
-    if (contexto->sb->free_datablock_idx == 0 || indice < contexto->sb->free_datablock_idx){
+    if (contexto->sb->free_datablock_idx == 0 || indice <= contexto->sb->free_datablock_idx){
         contexto->sb->free_datablock_idx = indice;
     }
 
